@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "A short, descriptive title for the lecture, written from its content rather than the file name."
+    },
+    "summary": {
+      "type": "string",
+      "description": "A one to two paragraph overview of what the lecture covers."
+    },
+    "key_concepts": {
+      "type": "array",
+      "description": "The main ideas a student must understand, one concept per item.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "definitions": {
+      "type": "array",
+      "description": "Important terms from the lecture with their definitions.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string"
+          },
+          "definition": {
+            "type": "string"
+          }
+        },
+        "required": ["term", "definition"],
+        "additionalProperties": false
+      }
+    },
+    "practice_questions": {
+      "type": "array",
+      "description": "Questions that test understanding of the lecture, each with its answer.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          }
+        },
+        "required": ["question", "answer"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["title", "summary", "key_concepts", "definitions", "practice_questions"],
+  "additionalProperties": false
+}
