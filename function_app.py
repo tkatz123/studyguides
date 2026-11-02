@@ -9,6 +9,8 @@ from azure.core.exceptions import ResourceNotFoundError
 from openai import OpenAI
 from pipeline import extract_text, generate_guide, build_document
 
+logging.getLogger("azure").setLevel(logging.WARNING)
+
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
 blob_service = BlobServiceClient.from_connection_string(os.environ['STORAGE_CONNECTION'])
@@ -88,41 +90,27 @@ def process_blob(blob_name: str) -> dict:
 
     return document
 
-#This route is temporary used for testing. Will get replaced with an Event Grid trigger
-@app.route(route = "process", methods = ["POST"])
-def process(req: func.HttpRequest) -> func.HttpResponse:
+@app.blob_trigger(arg_name = 'myblob', path = 'uploads/{name}', connection = 'STORAGE_CONNECTION', source = 'EventGrid')
+def process_upload(myblob: func.InputStream) -> None:
 
-    blob_name = req.params.get('blob')
+    #Removing prefix from blob name
+    blob_name = myblob.name.removeprefix('uploads/')
 
-    if not blob_name:
-        return func.HttpResponse(
-            'Blob parameter is missing',
-            status_code = 400
-        )
+    #Logging processing start
+    logging.info(f'Started processing for {blob_name}')
 
     try:
         document = process_blob(blob_name)
-        return func.HttpResponse(
-            json.dumps({
-                'id': document['id'],
-                'title': document['title']
-            }),
-            status_code = 200,
-            mimetype = "application/json"
-        )
-    except ResourceNotFoundError:
-        return func.HttpResponse(
-            f'No blob with name {blob_name} found.',
-            status_code = 404
-        )
+
+        #Logging completed processing
+        logging.info(f'Processed document. ID: {document['id']}, Title: {document['title']}')
+
     except ValueError as e:
-        return func.HttpResponse(
-            f'Request was well formed but the content can\'t be processed. {e}',
-            status_code = 422
-        )
+
+        logging.exception(f'ValueError occured. {e}')
+        return
+
     except Exception:
+
         logging.exception("Processing failed")
-        return func.HttpResponse(
-            'Processing failed.',
-            status_code = 500
-        )
+        raise
