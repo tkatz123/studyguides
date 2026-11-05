@@ -68,6 +68,73 @@ def upload(req: func.HttpRequest) -> func.HttpResponse:
             status_code = 500
         )
 
+@app.route(route = 'guides', methods = ['GET'])
+def list_guides(req: func.HttpRequest) -> func.HttpResponse:
+    
+    #Retriving information from request
+    class_name = req.params.get('class')
+    
+    #Validate data
+    if not class_name:
+        return func.HttpResponse(
+            'HTTP request is missing class name',
+            status_code = 400
+        )
+
+    try:
+        #Querying cosmos db for all id's, titles, and created_at fields in class_name
+        guides = list(guides_container.query_items(query = 'SELECT c.id, c.title, c.created_at FROM c ORDER BY c.created_at DESC', partition_key = class_name))
+
+        return func.HttpResponse(
+            json.dumps(guides),
+            status_code = 200,
+            mimetype = 'application/json'
+        )
+
+    except Exception:
+        logging.exception("Cosmos DB query to list data in partition failed")
+        return func.HttpResponse(
+            'Cosmos DB query failed',
+            status_code = 500
+        )
+
+@app.route(route = 'guides/{id}', methods = ['GET'])
+def get_guide(req: func.HttpRequest) -> func.HttpResponse:
+
+    #Getting guide ID from http request
+    guide_id = req.route_params.get('id')
+    class_name = req.params.get('class')
+    
+    #Validate data
+    if not class_name:
+        return func.HttpResponse(
+            'HTTP request is missing class name',
+            status_code = 400
+        )
+
+    try:
+        #Retrieve guide by searching for ID within class_name partition
+        guide = guides_container.read_item(item = guide_id, partition_key = class_name)
+        return func.HttpResponse(
+            json.dumps(guide),
+            status_code = 200,
+            mimetype = 'application/json'
+        )
+
+    except ResourceNotFoundError:
+        logging.warning("Could not find guide.")
+        return func.HttpResponse(
+            "Could not find guide",
+            status_code = 404
+        )
+
+    except Exception:
+        logging.exception("Cosmos DB read failed.")
+        return func.HttpResponse(
+            "Cosmos DB read failed.",
+            status_code = 500
+        )
+
 def process_blob(blob_name: str) -> dict:
 
     #Instanciating blob client
