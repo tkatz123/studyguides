@@ -1,0 +1,472 @@
+// Study Guides frontend. Generated with AI assistance (Claude, Anthropic).
+// Talks to four Azure Functions endpoints:
+//   POST /api/upload?class=&filename=   raw PDF body, returns 202 {"blob": "<class>/<uuid>-<filename>"}
+//   GET  /api/guides?class=             [{id, title, created_at}], newest first
+//   GET  /api/guides/{id}?class=        one whole guide document
+// Process runs on its own (Event Grid), so after an upload the page polls Get
+// until the guide exists.
+
+(function () {
+  "use strict";
+
+  const CLASSES = [
+    { code: "IST615", name: "Cloud Management" },
+    { code: "IST688", name: "Building Human-Centered AI Applications" },
+    { code: "IST692", name: "Responsible AI" },
+    { code: "IST707", name: "Machine Learning" },
+    { code: "IST736", name: "Large Language Models" },
+  ];
+
+  const POLL_INTERVAL_MS = 3000;
+  const POLL_TIMEOUT_MS = 120000;
+  const UUID_LENGTH = 36;
+  const STORAGE_KEY = "studyguides.class";
+
+  const config = window.STUDYGUIDES_CONFIG || {};
+  const apiBase = (config.apiBase || "").replace(/\/+$/, "");
+  const functionKey = config.functionKey || "";
+  const configured = apiBase !== "" && functionKey !== "" && !functionKey.startsWith("PASTE_");
+
+  const el = {
+    banner: document.getElementById("config-banner"),
+    tabs: document.getElementById("class-tabs"),
+    className: document.getElementById("class-name"),
+    dropzone: document.getElementById("dropzone"),
+    fileInput: document.getElementById("file-input"),
+    uploadStatus: document.getElementById("upload-status"),
+    uploadFile: document.getElementById("upload-file"),
+    uploadMessage: document.getElementById("upload-message"),
+    elapsed: document.getElementById("elapsed"),
+    refresh: document.getElementById("refresh-btn"),
+    list: document.getElementById("guide-list"),
+    empty: document.getElementById("empty-state"),
+    guide: document.getElementById("guide"),
+  };
+
+  const state = {
+    classCode: readSavedClass(),
+    guideId: null,
+    uploading: false,
+    listRequest: 0,
+    guideRequest: 0,
+  };
+
+  // ---------- small helpers ----------
+
+  function h(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [key, value] of Object.entries(attrs)) {
+        if (key === "class") node.className = value;
+        else if (key === "text") node.textContent = value;
+        else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+        else node.setAttribute(key, value);
+      }
+    }
+    for (const child of [].concat(children || [])) {
+      if (child == null) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function formatDate(iso) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function readSavedClass() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (CLASSES.some((c) => c.code === saved)) return saved;
+    } catch (e) { /* storage blocked, fall through */ }
+    return CLASSES[0].code;
+  }
+
+  function saveClass(code) {
+    try { localStorage.setItem(STORAGE_KEY, code); } catch (e) { /* ignore */ }
+  }
+
+  // Keep blob names simple: the Upload function rejects "/" and the name ends up in a URL path.
+  function safeFileName(name) {
+    const stem = name.replace(/\.pdf$/i, "");
+    const cleaned = stem.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+    return (cleaned || "lecture") + ".pdf";
+  }
+
+  // ---------- API ----------
+
+  class ApiError extends Error {
+    constructor(message, status) {
+      super(message);
+      this.status = status;
+    }
+  }
+
+  async function api(path, options) {
+    let response;
+    try {
+      response = await fetch(apiBase + path, {
+        ...options,
+        headers: { "x-functions-key": functionKey, ...((options && options.headers) || {}) },
+      });
+    } catch (e) {
+      throw new ApiError("Could not reach the API. Check that CORS on the Function App allows this site.", 0);
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new ApiError("The API rejected the function key. Check the host key in config.js.", response.status);
+    }
+    return response;
+  }
+
+  async function fetchGuide(id, classCode) {
+    const response = await api(`/guides/${encodeURIComponent(id)}?class=${encodeURIComponent(classCode)}`);
+    if (response.status === 404) return null;
+    if (!response.ok) throw new ApiError(`Could not load the guide (HTTP ${response.status}).`, response.status);
+    return response.json();
+  }
+
+  // ---------- class tabs ----------
+
+  function renderTabs() {
+    el.tabs.replaceChildren(
+      ...CLASSES.map((c) =>
+        h("button", {
+          class: "class-tab",
+          type: "button",
+          role: "tab",
+          "aria-selected": String(c.code === state.classCode),
+          title: `${c.code} ${c.name}`,
+          text: c.code.replace("IST", ""),
+          onclick: () => selectClass(c.code),
+        })
+      )
+    );
+    const current = CLASSES.find((c) => c.code === state.classCode);
+    el.className.textContent = `${current.code}: ${current.name}`;
+  }
+
+  function selectClass(code, keepGuide) {
+    if (code === state.classCode && !keepGuide) return;
+    state.classCode = code;
+    saveClass(code);
+    renderTabs();
+    if (!keepGuide) showEmpty();
+    loadList();
+  }
+
+  // ---------- guide list ----------
+
+  async function loadList() {
+    const requestId = ++state.listRequest;
+    const classCode = state.classCode;
+    el.refresh.classList.add("is-spinning");
+    el.list.replaceChildren(...[1, 2, 3].map(() => h("li", { class: "skeleton" })));
+
+    try {
+      const response = await api(`/guides?class=${encodeURIComponent(classCode)}`);
+      if (!response.ok) throw new ApiError(`Could not load guides (HTTP ${response.status}).`, response.status);
+      const guides = await response.json();
+      if (requestId !== state.listRequest) return;
+
+      if (guides.length === 0) {
+        el.list.replaceChildren(h("li", { class: "list-note", text: "No guides yet for this class. Upload a deck to make one." }));
+        return;
+      }
+      el.list.replaceChildren(
+        ...guides.map((g) =>
+          h("li", null, [
+            h("button", {
+              class: "guide-item",
+              type: "button",
+              "data-id": g.id,
+              "aria-current": String(g.id === state.guideId),
+              onclick: () => openGuide(g.id, classCode),
+            }, [
+              h("span", { class: "guide-item-title", text: g.title }),
+              h("span", { class: "guide-item-date", text: formatDate(g.created_at) }),
+            ]),
+          ])
+        )
+      );
+    } catch (e) {
+      if (requestId !== state.listRequest) return;
+      el.list.replaceChildren(h("li", { class: "list-note is-error", text: e.message }));
+    } finally {
+      if (requestId === state.listRequest) el.refresh.classList.remove("is-spinning");
+    }
+  }
+
+  function markCurrentInList() {
+    for (const button of el.list.querySelectorAll(".guide-item")) {
+      button.setAttribute("aria-current", String(button.dataset.id === state.guideId));
+    }
+  }
+
+  // ---------- guide view ----------
+
+  function showEmpty() {
+    state.guideId = null;
+    el.guide.hidden = true;
+    el.empty.hidden = false;
+    markCurrentInList();
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  function showGuideLoading() {
+    el.empty.hidden = true;
+    el.guide.hidden = false;
+    el.guide.replaceChildren(
+      h("div", { class: "guide-loading" }, [
+        h("div", { class: "skeleton tall" }),
+        h("div", { class: "skeleton" }),
+        h("div", { class: "skeleton" }),
+        h("div", { class: "skeleton" }),
+      ])
+    );
+  }
+
+  async function openGuide(id, classCode) {
+    const requestId = ++state.guideRequest;
+    state.guideId = id;
+    markCurrentInList();
+    history.replaceState(null, "", `#${classCode}/${id}`);
+    showGuideLoading();
+
+    try {
+      const guide = await fetchGuide(id, classCode);
+      if (requestId !== state.guideRequest) return;
+      if (!guide) throw new ApiError("That guide was not found. It may have been deleted.", 404);
+      renderGuide(guide);
+    } catch (e) {
+      if (requestId !== state.guideRequest) return;
+      el.guide.replaceChildren(h("p", { class: "guide-error", text: e.message }));
+    }
+  }
+
+  function sectionHead(title, count, extra) {
+    return h("div", { class: "section-head" }, [
+      h("h3", { class: "section-title", text: title }),
+      extra || (count != null ? h("span", { class: "section-count", text: String(count) }) : null),
+    ]);
+  }
+
+  function renderGuide(g) {
+    el.empty.hidden = true;
+    el.guide.hidden = false;
+
+    const meta = h("div", { class: "guide-meta" }, [
+      h("span", { class: "pill pill-class", text: g.class }),
+      h("span", { class: "pill pill-ai", title: `Generated by ${g.model || "an AI model"}`, text: "AI-generated" }),
+      g.created_at ? h("span", { text: formatDate(g.created_at) }) : null,
+    ]);
+
+    const sourceName = (g.source_blob || "").split("/").pop().slice(UUID_LENGTH + 1);
+
+    const summary = h(
+      "div",
+      { class: "summary" },
+      String(g.summary || "")
+        .split(/\n\s*\n/)
+        .filter((p) => p.trim() !== "")
+        .map((p) => h("p", { text: p.trim() }))
+    );
+
+    const concepts = h("ol", { class: "concepts" }, (g.key_concepts || []).map((c) => h("li", { text: c })));
+
+    const definitions = h(
+      "dl",
+      { class: "definitions" },
+      (g.definitions || []).map((d) =>
+        h("div", { class: "definition" }, [h("dt", { text: d.term }), h("dd", { text: d.definition })])
+      )
+    );
+
+    const questions = (g.practice_questions || []).map((q, i) => {
+      const details = h("details", { class: "question" }, [
+        h("summary", null, [
+          h("span", { class: "q-num", text: `Q${i + 1}` }),
+          h("span", { class: "q-text", text: q.question }),
+          h("span", { class: "q-toggle", text: "Show answer" }),
+        ]),
+        h("p", { class: "answer", text: q.answer }),
+      ]);
+      details.addEventListener("toggle", () => {
+        details.querySelector(".q-toggle").textContent = details.open ? "Hide answer" : "Show answer";
+        syncRevealAll();
+      });
+      return details;
+    });
+
+    const revealAll = h("button", { class: "reveal-all", type: "button", text: "Show all answers" });
+    function syncRevealAll() {
+      const allOpen = questions.length > 0 && questions.every((d) => d.open);
+      revealAll.textContent = allOpen ? "Hide all answers" : "Show all answers";
+    }
+    revealAll.addEventListener("click", () => {
+      const open = !questions.every((d) => d.open);
+      questions.forEach((d) => { d.open = open; });
+    });
+
+    el.guide.replaceChildren(
+      meta,
+      h("h2", { class: "guide-title", text: g.title }),
+      sourceName ? h("p", { class: "guide-source", text: `From ${sourceName}` }) : null,
+      h("section", { class: "guide-section" }, [sectionHead("Summary"), summary]),
+      h("section", { class: "guide-section" }, [sectionHead("Key concepts", (g.key_concepts || []).length), concepts]),
+      h("section", { class: "guide-section" }, [sectionHead("Definitions", (g.definitions || []).length), definitions]),
+      h("section", { class: "guide-section" }, [
+        sectionHead("Practice questions", null, questions.length ? revealAll : null),
+        h("div", { class: "questions" }, questions),
+      ])
+    );
+    el.guide.parentElement.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  // ---------- upload ----------
+
+  function setStep(step, status) {
+    for (const li of el.uploadStatus.querySelectorAll(".steps li")) {
+      li.classList.remove("is-active", "is-done", "is-failed");
+    }
+    const order = ["upload", "process", "done"];
+    const index = order.indexOf(step);
+    order.forEach((name, i) => {
+      const li = el.uploadStatus.querySelector(`[data-step="${name}"]`);
+      if (i < index) li.classList.add("is-done");
+      if (i === index) li.classList.add(status === "failed" ? "is-failed" : status === "done" ? "is-done" : "is-active");
+    });
+  }
+
+  function setMessage(text, isError) {
+    el.uploadMessage.textContent = text || "";
+    el.uploadMessage.classList.toggle("is-error", Boolean(isError));
+  }
+
+  async function uploadFile(file) {
+    if (state.uploading) return;
+    if (!configured) {
+      el.banner.hidden = false;
+      return;
+    }
+    if (!file) return;
+    const looksLikePdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!looksLikePdf) {
+      el.uploadStatus.hidden = false;
+      el.uploadFile.textContent = file.name;
+      setStep("upload", "failed");
+      setMessage("That file is not a PDF. Export the slides as a PDF and try again.", true);
+      return;
+    }
+
+    const classCode = state.classCode;
+    state.uploading = true;
+    el.dropzone.classList.add("is-busy");
+    el.uploadStatus.hidden = false;
+    el.uploadFile.textContent = `${file.name} · ${classCode}`;
+    el.elapsed.textContent = "";
+    setStep("upload");
+    setMessage("");
+
+    let step = "upload";
+    let timer = null;
+    try {
+      const filename = safeFileName(file.name);
+      const response = await api(
+        `/upload?class=${encodeURIComponent(classCode)}&filename=${encodeURIComponent(filename)}`,
+        { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file }
+      );
+      if (response.status !== 202) {
+        const detail = (await response.text()).trim();
+        throw new ApiError(detail || `Upload failed (HTTP ${response.status}).`, response.status);
+      }
+      const { blob } = await response.json();
+      const id = blob.split("/")[1].slice(0, UUID_LENGTH);
+
+      step = "process";
+      setStep("process");
+      setMessage("The model is reading the slides. This usually takes under a minute.");
+      const started = Date.now();
+      timer = setInterval(() => {
+        el.elapsed.textContent = `${Math.round((Date.now() - started) / 1000)}s`;
+      }, 1000);
+
+      let guide = null;
+      while (!guide && Date.now() - started < POLL_TIMEOUT_MS) {
+        await sleep(POLL_INTERVAL_MS);
+        guide = await fetchGuide(id, classCode);
+      }
+      if (!guide) {
+        throw new ApiError(
+          "No guide after two minutes. It may still be processing, so refresh the list in a minute. If it never appears, check the Process logs in Application Insights.",
+          0
+        );
+      }
+
+      step = "done";
+      setStep("done", "done");
+      setMessage(`Ready: ${guide.title}`);
+      if (state.classCode !== classCode) selectClass(classCode, true);
+      else loadList();
+      state.guideRequest++;
+      state.guideId = guide.id;
+      history.replaceState(null, "", `#${classCode}/${guide.id}`);
+      renderGuide(guide);
+    } catch (e) {
+      setStep(step, "failed");
+      setMessage(e.message, true);
+    } finally {
+      clearInterval(timer);
+      state.uploading = false;
+      el.dropzone.classList.remove("is-busy");
+      el.fileInput.value = "";
+    }
+  }
+
+  // ---------- wiring ----------
+
+  el.fileInput.addEventListener("change", () => uploadFile(el.fileInput.files[0]));
+
+  ["dragenter", "dragover"].forEach((type) =>
+    el.dropzone.addEventListener(type, (event) => {
+      event.preventDefault();
+      el.dropzone.classList.add("is-over");
+    })
+  );
+  ["dragleave", "drop"].forEach((type) =>
+    el.dropzone.addEventListener(type, () => el.dropzone.classList.remove("is-over"))
+  );
+  el.dropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    uploadFile(event.dataTransfer.files[0]);
+  });
+  // Stop a PDF dropped beside the drop zone from navigating away from the page.
+  window.addEventListener("dragover", (event) => event.preventDefault());
+  window.addEventListener("drop", (event) => event.preventDefault());
+
+  el.refresh.addEventListener("click", loadList);
+
+  function init() {
+    if (!configured) el.banner.hidden = false;
+
+    // A link like #IST707/<id> opens that guide directly.
+    const match = location.hash.match(/^#(IST\d{3})\/([0-9a-f-]{36})$/i);
+    if (match && CLASSES.some((c) => c.code === match[1].toUpperCase())) {
+      state.classCode = match[1].toUpperCase();
+    }
+    renderTabs();
+    if (!configured) {
+      el.list.replaceChildren(h("li", { class: "list-note", text: "Waiting for config.js." }));
+      return;
+    }
+    loadList();
+    if (match) openGuide(match[2], state.classCode);
+  }
+
+  init();
+})();

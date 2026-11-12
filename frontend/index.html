@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Study Guides</title>
+  <meta name="description" content="Upload a lecture deck and get an AI-generated study guide.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <!-- Frontend generated with AI assistance (Claude, Anthropic). See the final report. -->
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>
+      </span>
+      <div>
+        <h1 class="brand-name">Study Guides</h1>
+        <p class="brand-sub">Lecture slides in, study guide out</p>
+      </div>
+    </div>
+  </header>
+
+  <div id="config-banner" class="banner" hidden>
+    The API is not configured yet. Open <code>config.js</code> and paste the Function App's host key.
+  </div>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2 class="panel-label" id="class-label">Class</h2>
+        <div class="class-tabs" role="tablist" aria-labelledby="class-label" id="class-tabs"></div>
+        <p class="class-name" id="class-name"></p>
+      </section>
+
+      <section class="panel">
+        <h2 class="panel-label">Add a lecture</h2>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
+          <span class="dropzone-title">Drop a PDF here</span>
+          <span class="dropzone-hint">or click to choose a lecture deck</span>
+        </label>
+        <div class="upload-status" id="upload-status" hidden>
+          <div class="upload-file" id="upload-file"></div>
+          <ol class="steps">
+            <li data-step="upload"><span class="dot"></span>Uploading</li>
+            <li data-step="process"><span class="dot"></span>Generating guide <span class="elapsed" id="elapsed"></span></li>
+            <li data-step="done"><span class="dot"></span>Ready</li>
+          </ol>
+          <p class="upload-message" id="upload-message"></p>
+        </div>
+      </section>
+
+      <section class="panel panel-list">
+        <div class="list-head">
+          <h2 class="panel-label">Guides</h2>
+          <button class="icon-btn" id="refresh-btn" type="button" aria-label="Refresh list" title="Refresh">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+          </button>
+        </div>
+        <ul class="guide-list" id="guide-list" aria-live="polite"></ul>
+      </section>
+    </aside>
+
+    <section class="content" id="content" aria-live="polite">
+      <div class="empty" id="empty-state">
+        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>
+        <h2>Pick a guide to start studying</h2>
+        <p>Choose a lecture from the list, or upload a new deck and the guide opens here when it is ready.</p>
+      </div>
+      <article class="guide" id="guide" hidden></article>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
