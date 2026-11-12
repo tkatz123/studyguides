@@ -156,6 +156,9 @@
     state.classCode = code;
     saveClass(code);
     renderTabs();
+    // A finished or failed upload's status belongs to the class it ran in, so clear it.
+    // An upload still running keeps its status visible until it completes.
+    if (!state.uploading) resetUploadStatus();
     if (!keepGuide) showEmpty();
     loadList();
   }
@@ -341,6 +344,13 @@
       if (i < index) li.classList.add("is-done");
       if (i === index) li.classList.add(status === "failed" ? "is-failed" : status === "done" ? "is-done" : "is-active");
     });
+  }
+
+  function resetUploadStatus() {
+    el.uploadStatus.hidden = true;
+    el.uploadFile.textContent = "";
+    el.elapsed.textContent = "";
+    setMessage("");
   }
 
   function setMessage(text, isError) {
