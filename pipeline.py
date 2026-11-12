@@ -16,7 +16,7 @@ SYSTEM_PROMPT = '''
 
 You are a helpful assistant who creates study guides from lecture slides for graduate students preparing for an exam.
 
-Use only what's in the slides, and invent no facts the deck doesn't support.
+Ignore course logistics and administrative slides.
 
 What to enter in each field:
 
@@ -29,7 +29,7 @@ What to ignore:
 
     - Slide numbers
     - Footers
-    - Admin slides (e.g. "Quiz 3 Reminder")
+    - Course logistics and admin content, even when it appears on a content slide: due dates, exam dates, lab instructions, grading, account setup
 
 The text is split by "--- Slide N ---" markers and slides may run together in places. Two column slides produce mixed-up text, piece together the intended meaning where text is out of order.
 '''
