@@ -1,0 +1,71 @@
+# Deploys frontend/ to the static website ($web container) on stist615tk.
+# Runs on every push to master that touches frontend/ or this file, or by hand
+# from the Actions tab.
+#
+# Repository secrets it needs (Settings > Secrets and variables > Actions):
+#   AZURE_STORAGE_CONNECTION_STRING  connection string of stist615tk (Access keys blade)
+#   FUNCTION_HOST_KEY                the Function App's "default" host key
+#
+# config.js is gitignored, so the workflow writes it from the secret before upload.
+# The Azure CLI reads AZURE_STORAGE_CONNECTION_STRING from the environment, so no
+# Azure login or service principal is needed.
+
+name: Deploy frontend
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-frontend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-frontend
+  cancel-in-progress: true
+
+env:
+  API_BASE: https://func-ist615-tk-bad4azbtezbfaygy.eastus2-01.azurewebsites.net/api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Check the secrets are set
+        env:
+          AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}
+          FUNCTION_HOST_KEY: ${{ secrets.FUNCTION_HOST_KEY }}
+        run: |
+          if [ -z "$AZURE_STORAGE_CONNECTION_STRING" ] || [ -z "$FUNCTION_HOST_KEY" ]; then
+            echo "::error::Set AZURE_STORAGE_CONNECTION_STRING and FUNCTION_HOST_KEY as repository secrets."
+            exit 1
+          fi
+
+      - name: Write config.js from secrets
+        env:
+          FUNCTION_HOST_KEY: ${{ secrets.FUNCTION_HOST_KEY }}
+        run: |
+          cat > frontend/config.js <<EOF
+          window.STUDYGUIDES_CONFIG = {
+            apiBase: "${API_BASE}",
+            functionKey: "${FUNCTION_HOST_KEY}",
+          };
+          EOF
+
+      - name: Upload to the $web container
+        env:
+          AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}
+        run: |
+          az storage blob upload-batch \
+            --source frontend \
+            --destination '$web' \
+            --overwrite true \
+            --only-show-errors
+          echo "Files now in \$web:"
+          az storage blob list --container-name '$web' --query "[].{name:name, modified:properties.lastModified}" -o table --only-show-errors
