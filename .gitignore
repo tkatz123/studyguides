@@ -137,3 +137,5 @@ __azurite_db*__.json
 test_pdfs/
 # Frontend config holds the function host key
 frontend/config.js
+
+AzuriteConfig

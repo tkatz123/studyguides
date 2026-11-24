@@ -135,6 +135,53 @@ def get_guide(req: func.HttpRequest) -> func.HttpResponse:
             status_code = 500
         )
 
+@app.route(route = 'guides/{id}', methods = ['DELETE'])
+def delete_guide(req: func.HttpRequest) -> func.HttpResponse:
+
+    #Getting guide ID from http request
+    guide_id = req.route_params.get('id')
+    class_name = req.params.get('class')
+    
+    #Validate data
+    if not class_name:
+        return func.HttpResponse(
+            'HTTP request is missing class name',
+            status_code = 400
+        )
+
+    try:
+        try:
+            #Retrieve guide by searching for ID within class_name partition
+            guide = guides_container.read_item(item = guide_id, partition_key = class_name)
+
+        except ResourceNotFoundError:
+            logging.warning("Could not find guide.")
+            return func.HttpResponse(
+                "Could not find guide",
+                status_code = 404
+            )
+
+        try:
+
+            blob_service.get_blob_client(container = "uploads", blob = guide['source_blob']).delete_blob()
+
+        except ResourceNotFoundError:
+
+            logging.warning("Could not find blob to delete.")        
+
+        #Deleting the guide last, so a failed request can be retried while the guide still records its blob
+        guides_container.delete_item(item = guide_id, partition_key = class_name)
+
+        #204: deleted, nothing to return
+        return func.HttpResponse(status_code = 204)
+
+    except Exception:
+        logging.exception("Deleting guide failed.")
+        return func.HttpResponse(
+            "Deleting guide failed.",
+            status_code = 500
+        )
+
 def process_blob(blob_name: str) -> dict:
 
     #Instanciating blob client

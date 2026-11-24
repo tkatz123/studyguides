@@ -393,6 +393,30 @@ code {
 .pill-class { background: var(--accent-soft); color: var(--accent); }
 .pill-ai { background: var(--gold-soft); color: var(--gold); }
 
+.delete-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.delete-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 7px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+}
+.delete-btn:hover { color: var(--danger); border-color: var(--danger); }
+.delete-btn.is-danger { background: var(--danger); border-color: var(--danger); color: var(--surface); }
+.delete-btn.is-danger:hover { color: var(--surface); filter: brightness(1.08); }
+.delete-btn:disabled { opacity: 0.6; cursor: default; }
+.delete-ask { font-size: 13px; color: var(--ink-2); }
+.delete-ask.is-error { color: var(--danger); }
+
 .guide-title {
   font-family: var(--serif);
   font-size: 34px;
