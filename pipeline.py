@@ -1,6 +1,5 @@
-import io
 import json
-from pypdf import PdfReader
+import base64
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -31,64 +30,23 @@ What to ignore:
     - Footers
     - Course logistics and admin content, even when it appears on a content slide: due dates, exam dates, lab instructions, grading, account setup
 
-The text is split by "--- Slide N ---" markers and slides may run together in places. Two column slides produce mixed-up text, piece together the intended meaning where text is out of order.
+You receive the lecture as a PDF, one slide per page. Use the equations, tables, diagrams and code on the slides, not only the text, and state formulas exactly as the slides give them.
 '''
 
-def extract_text(pdf_bytes: bytes) -> str:
-    """Extract the text of a lecture PDF, one marked section per slide.
+def generate_guide(client: object, deployment: str, pdf_bytes: bytes, filename: str) -> dict:
+    """Generate a structured study guide from a lecture PDF.
 
-    Args:
-        pdf_bytes: The raw bytes of a PDF file.
-
-    Returns:
-        The text of every page joined into one string, each page preceded
-        by a "--- Slide N ---" marker so the model can tell slides apart.
-
-    Raises:
-        ValueError: If no page contains extractable text, which usually
-            means the PDF is scanned or image-only.
-    """
-
-    #Wrap the bytes in an in-memory file and parse it as a PDF
-    pdf_object = PdfReader(io.BytesIO(pdf_bytes))
-
-    pdf_text = []
-    extraction_failures = 0
-
-    for slide_number, page_object in enumerate(pdf_object.pages, start = 1):
-
-        #Extract text from each page in PDF
-        extracted_text = page_object.extract_text()
-
-        #Checks to see if a page was extracted correctly, if not increases extraction_failures by one
-        if len(extracted_text.strip()) == 0:
-            extraction_failures += 1
-
-        #Adding a divider between each page (slide) so the model doesn't read it as one long piece of text
-        full_text = f"--- Slide {slide_number} --- \n\n {extracted_text} \n\n"
-
-        pdf_text.append(full_text)
-
-    #Joining text from every slide into one string
-    text = "".join(pdf_text)
-
-    #If the amount of pages and extraction failures are equal, the PDF had no extractable text. Otherwise return text
-    if len(pdf_object.pages) == extraction_failures:
-        raise ValueError('The PDF has no extractable text (probably scanned or image-only).')
-    else:
-        return text
-
-def generate_guide(client: object, deployment: str, slide_text: str) -> dict:
-    """Generate a structured study guide from lecture slide text.
-
-    Sends the slide text to an Azure OpenAI deployment with a strict JSON
-    schema, so every guide has the same fields: title, summary, key_concepts,
+    Sends the whole PDF to an Azure OpenAI deployment through the Responses
+    API, which gives the model each page's text and an image of the page, so
+    equations, tables and diagrams reach it too. A strict JSON schema makes
+    every guide have the same fields: title, summary, key_concepts,
     definitions and practice_questions.
 
     Args:
         client: An OpenAI client pointed at the Azure OpenAI v1 endpoint.
         deployment: The name of the model deployment to call.
-        slide_text: The extracted lecture text, as returned by extract_text.
+        pdf_bytes: The raw bytes of the lecture PDF.
+        filename: The PDF's file name, passed to the model with the file.
 
     Returns:
         The study guide as a dict matching GUIDE_SCHEMA.
@@ -98,41 +56,51 @@ def generate_guide(client: object, deployment: str, slide_text: str) -> dict:
             or refuses the request.
     """
 
+    #Encoding the PDF as base64 text and wrapping it in a data URI, which is how the API takes an inline file
+    data_uri = f'data:application/pdf;base64,{base64.b64encode(pdf_bytes).decode()}'
+
     #Sets the maximum tokens per call
     max_tokens = 16000
 
     #Calling model via API to generate a study guide in the format defined in schema
-    response = client.chat.completions.create(
+    response = client.responses.create(
         model = deployment,
-        messages = [
-            {
-                'role': 'system',
-                'content': SYSTEM_PROMPT
-            },
+        instructions = SYSTEM_PROMPT,
+        input = [
             {
                 'role': 'user',
-                'content': slide_text
+                'content': [
+                    {
+                        'type': 'input_file',
+                        'filename': filename,
+                        'file_data': data_uri
+                    }
+                ]
             }
         ],
-        response_format = {
-            'type': 'json_schema',
-            'json_schema': {
+        text = {
+            'format': {
+                'type': 'json_schema',
                 'name': 'study_guide',
                 'strict': True,
                 'schema': GUIDE_SCHEMA
             }
         },
-        reasoning_effort = 'low',
-        max_completion_tokens = max_tokens
+        reasoning = {'effort': 'low'},
+        max_output_tokens = max_tokens
     )
 
-    if response.choices[0].finish_reason == "length":
-        raise RuntimeError('Model hit max token output before it could complete its request.')
-    
-    if response.choices[0].message.refusal:
-        raise RuntimeError(f'Model refused to process the text. Reason: {response.choices[0].message.refusal}')
+    if response.status == 'incomplete':
+        raise RuntimeError(f'Model stopped before completing its response. Reason: {response.incomplete_details.reason}')
 
-    return json.loads(response.choices[0].message.content)
+    #A refusal comes back as a content item of type "refusal" inside the output message
+    for item in response.output:
+        if item.type == 'message':
+            for content in item.content:
+                if content.type == 'refusal':
+                    raise RuntimeError(f'Model refused to process the PDF. Reason: {content.refusal}')
+
+    return json.loads(response.output_text)
 
 def build_document(blob_name: str, study_guide: dict, deployment: str) -> dict:
 
@@ -162,19 +130,9 @@ if __name__ == "__main__":
     from openai import OpenAI
     import uuid
 
-    #Testing function with a real class presentation, displaying first 1,000 words.
-    pdf_bytes = open("test_pdfs/IST 707-week9_dimensionality_reduction_pca.pdf", "rb").read()
-    text = extract_text(pdf_bytes)
-
-    #print(text[:1000])
-    #print(len(text))
-
-    print(' ')
-
-    #Testing schema was read in properly
-    #print(GUIDE_SCHEMA['required'])
-
-    print(' ')
+    #Testing with the decision trees deck, whose Gini formula text extraction used to drop
+    filename = "IST707-week6_decision_trees.pdf"
+    pdf_bytes = open(f"test_pdfs/{filename}", "rb").read()
 
     #Testing the guide generation via llm api call
     values_path = Path(__file__).parent / "local.settings.json"
@@ -184,9 +142,12 @@ if __name__ == "__main__":
 
     open_ai_client = OpenAI(base_url = f"{values_dict['AOAI_ENDPOINT']}openai/v1/", api_key = values_dict['AOAI_KEY'])
 
-    guide = generate_guide(open_ai_client, values_dict['AOAI_DEPLOYMENT'], text)
+    guide = generate_guide(open_ai_client, values_dict['AOAI_DEPLOYMENT'], pdf_bytes, filename)
 
-    #print(json.dumps(guide, indent = 2))
+    #Printing every definition that mentions Gini, to check the formula came through
+    for d in guide['definitions']:
+        if 'gini' in d['term'].lower():
+            print(f"GINI CHECK: {d['term']}: {d['definition']}")
 
     print(' ')
 

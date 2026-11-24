@@ -7,7 +7,7 @@ from azure.storage.blob import BlobServiceClient, ContentSettings
 from azure.cosmos import CosmosClient
 from azure.core.exceptions import ResourceNotFoundError
 from openai import OpenAI
-from pipeline import extract_text, generate_guide, build_document
+from pipeline import generate_guide, build_document
 
 logging.getLogger("azure").setLevel(logging.WARNING)
 
@@ -190,11 +190,8 @@ def process_blob(blob_name: str) -> dict:
     #Downloading PDF bytes from blob client
     downloaded_bytes = blob_client.download_blob().readall()
 
-    #Extracting text using function from pipeline.py
-    text = extract_text(downloaded_bytes)
-
-    #Generating guide using function from pipeline.py with extracted text
-    guide = generate_guide(open_ai_client, os.environ['AOAI_DEPLOYMENT'], text)
+    #Generating guide using function from pipeline.py, sending the whole PDF so the model sees each page's text and image
+    guide = generate_guide(open_ai_client, os.environ['AOAI_DEPLOYMENT'], downloaded_bytes, blob_name.split('/')[-1])
 
     #Adding metadata to guide for logging in cosmos with function from pipeline.py
     document = build_document(blob_name, guide, os.environ['AOAI_DEPLOYMENT'])
