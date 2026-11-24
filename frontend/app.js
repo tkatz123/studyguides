@@ -6,6 +6,15 @@
 //   DELETE /api/guides/{id}?class=      deletes the guide and its uploaded PDF, returns 204 (404 if already gone)
 // Process runs on its own (Event Grid), so after an upload the page polls Get
 // until the guide exists.
+//
+// Sources:
+//   Fetch API:                     https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch
+//   <details> for answer toggles:  https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/details
+//   Drag and drop upload:          https://developer.mozilla.org/en-US/docs/Web/API/HTML_Drag_and_Drop_API
+//   history.replaceState links:    https://developer.mozilla.org/en-US/docs/Web/API/History/replaceState
+//   Function keys (x-functions-key header): https://learn.microsoft.com/en-us/azure/azure-functions/function-keys-how-to
+//   CORS on the Function App:      https://learn.microsoft.com/en-us/azure/azure-functions/functions-how-to-use-azure-function-app-settings#cors
+//   Hosting from $web:             https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-static-website
 
 (function () {
   "use strict";

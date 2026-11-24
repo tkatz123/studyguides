@@ -9,6 +9,12 @@
 # config.js is gitignored, so the workflow writes it from the secret before upload.
 # The Azure CLI reads AZURE_STORAGE_CONNECTION_STRING from the environment, so no
 # Azure login or service principal is needed.
+#
+# Sources:
+#   Workflow syntax:               https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+#   Using secrets in Actions:      https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets
+#   az storage blob upload-batch:  https://learn.microsoft.com/en-us/cli/azure/storage/blob
+#   Static website hosting:        https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-static-website
 
 name: Deploy frontend
 

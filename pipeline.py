@@ -1,3 +1,13 @@
+# Pipeline helpers for the Process function: generate a study guide from a lecture PDF and add its metadata.
+#
+# Sources:
+#   Azure OpenAI Responses API, including PDF file input: https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses
+#   OpenAI file inputs (PDF as base64 data URI):          https://developers.openai.com/api/docs/guides/file-inputs
+#   Structured outputs (strict JSON schema):              https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/structured-outputs
+#   Reasoning models (reasoning effort, output tokens):   https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning
+#   Python base64 module:                                  https://docs.python.org/3/library/base64.html
+#   Cosmos DB data modeling (one document per guide):     https://learn.microsoft.com/en-us/azure/cosmos-db/modeling-data
+
 import json
 import base64
 from pathlib import Path
@@ -56,6 +66,7 @@ def generate_guide(client: object, deployment: str, pdf_bytes: bytes, filename: 
             or refuses the request.
     """
 
+    #Source: https://docs.python.org/3/library/base64.html and https://developers.openai.com/api/docs/guides/file-inputs
     #Encoding the PDF as base64 text and wrapping it in a data URI, which is how the API takes an inline file
     data_uri = f'data:application/pdf;base64,{base64.b64encode(pdf_bytes).decode()}'
 
@@ -63,6 +74,9 @@ def generate_guide(client: object, deployment: str, pdf_bytes: bytes, filename: 
     max_tokens = 16000
 
     #Calling model via API to generate a study guide in the format defined in schema
+    #Sources: https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses
+    #         https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/structured-outputs
+    #         https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning
     response = client.responses.create(
         model = deployment,
         instructions = SYSTEM_PROMPT,
@@ -102,6 +116,7 @@ def generate_guide(client: object, deployment: str, pdf_bytes: bytes, filename: 
 
     return json.loads(response.output_text)
 
+#One Cosmos DB document per guide, since a guide is always read whole. Source: https://learn.microsoft.com/en-us/azure/cosmos-db/modeling-data
 def build_document(blob_name: str, study_guide: dict, deployment: str) -> dict:
 
     #Splitting blob name into class name and file
