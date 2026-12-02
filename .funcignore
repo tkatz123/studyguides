@@ -1,3 +1,7 @@
+# Files Core Tools leaves out when it packages the Function App for deployment:
+# local-only files (git, editor settings, the Azurite storage emulator's data,
+# local.settings.json with its keys, the virtual environment and test PDFs), and
+# frontend/, which GitHub Actions deploys separately to the static website.
 .git*
 .vscode
 __azurite_db*__.json

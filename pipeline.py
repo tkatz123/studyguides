@@ -118,6 +118,19 @@ def generate_guide(client: object, deployment: str, pdf_bytes: bytes, filename: 
 
 #One Cosmos DB document per guide, since a guide is always read whole. Source: https://learn.microsoft.com/en-us/azure/cosmos-db/modeling-data
 def build_document(blob_name: str, study_guide: dict, deployment: str) -> dict:
+    """Add the metadata Cosmos DB needs to a generated study guide.
+
+    Args:
+        blob_name: The blob's name inside the uploads container,
+            {class}/{uuid}-{filename}.
+        study_guide: The guide returned by generate_guide.
+        deployment: The model deployment name, stored as the guide's model field.
+
+    Returns:
+        A copy of the guide with id (the upload's 36-character uuid), class
+        (the partition key), source_blob, created_at (UTC, ISO 8601) and model
+        added. The dict passed in is not changed.
+    """
 
     #Splitting blob name into class name and file
     class_name, file = blob_name.split("/", 1)

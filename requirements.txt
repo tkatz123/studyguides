@@ -1,3 +1,9 @@
+# Python packages installed on the Function App when it is deployed.
+#   azure-functions      the Functions Python v2 programming model (decorators, HttpRequest, HttpResponse)
+#   azure-storage-blob   upload, download and delete lecture PDFs in the uploads container
+#   azure-cosmos         read and write study guides in Cosmos DB
+#   openai               call the gpt-5-mini deployment through the Azure OpenAI v1 endpoint
+
 # Uncomment to enable Azure Monitor OpenTelemetry
 # Ref: aka.ms/functions-azure-monitor-python
 # azure-monitor-opentelemetry

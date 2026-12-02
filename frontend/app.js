@@ -19,6 +19,8 @@
 (function () {
   "use strict";
 
+  // The five fall 2026 classes. The tabs, the class codes sent to the API and the
+  // #CLASS/id links all come from this list.
   const CLASSES = [
     { code: "IST615", name: "Cloud Management" },
     { code: "IST688", name: "Building Human-Centered AI Applications" },
@@ -27,16 +29,23 @@
     { code: "IST736", name: "Large Language Models" },
   ];
 
+  // After an upload, check for the finished guide every 3 seconds and give up after 2 minutes.
   const POLL_INTERVAL_MS = 3000;
   const POLL_TIMEOUT_MS = 120000;
+  // Length of the uuid that starts each uploaded file's blob name and becomes the guide's id.
   const UUID_LENGTH = 36;
+  // localStorage key that remembers the last class opened.
   const STORAGE_KEY = "studyguides.class";
 
+  // config.js (written by the deploy workflow, gitignored) supplies the API base URL and the
+  // Function App host key. Until a real key is in place, the page shows a banner instead of
+  // making calls that would fail.
   const config = window.STUDYGUIDES_CONFIG || {};
   const apiBase = (config.apiBase || "").replace(/\/+$/, "");
   const functionKey = config.functionKey || "";
   const configured = apiBase !== "" && functionKey !== "" && !functionKey.startsWith("PASTE_");
 
+  // Page elements, looked up once.
   const el = {
     banner: document.getElementById("config-banner"),
     tabs: document.getElementById("class-tabs"),
@@ -53,6 +62,8 @@
     guide: document.getElementById("guide"),
   };
 
+  // Page state. listRequest and guideRequest count requests, so a slow, older response is
+  // dropped instead of overwriting a newer one.
   const state = {
     classCode: readSavedClass(),
     guideId: null,
@@ -63,6 +74,9 @@
 
   // ---------- small helpers ----------
 
+  // Builds a DOM element. attrs sets class, text, on* event handlers or plain attributes;
+  // children can be nodes or strings. Text goes in through textContent, so model output is
+  // never parsed as HTML.
   function h(tag, attrs, children) {
     const node = document.createElement(tag);
     if (attrs) {
@@ -80,16 +94,19 @@
     return node;
   }
 
+  // Resolves after ms milliseconds; used between polls.
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  // Formats an ISO timestamp as a short local date, or "" if it cannot be parsed.
   function formatDate(iso) {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return "";
     return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   }
 
+  // Returns the last class opened, or the first class if none is saved or storage is blocked.
   function readSavedClass() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -98,6 +115,7 @@
     return CLASSES[0].code;
   }
 
+  // Remembers the selected class; failures (for example in private browsing) are ignored.
   function saveClass(code) {
     try { localStorage.setItem(STORAGE_KEY, code); } catch (e) { /* ignore */ }
   }
@@ -111,6 +129,7 @@
 
   // ---------- API ----------
 
+  // An error carrying the HTTP status (0 when the API could not be reached).
   class ApiError extends Error {
     constructor(message, status) {
       super(message);
@@ -118,6 +137,8 @@
     }
   }
 
+  // Calls the Functions API with the host key in the x-functions-key header. A network or
+  // CORS failure, or a rejected key, becomes an ApiError with a readable message.
   async function api(path, options) {
     let response;
     try {
@@ -134,6 +155,7 @@
     return response;
   }
 
+  // Get: returns one guide, or null on 404. Used both to open a guide and to poll for a new one.
   async function fetchGuide(id, classCode) {
     const response = await api(`/guides/${encodeURIComponent(id)}?class=${encodeURIComponent(classCode)}`);
     if (response.status === 404) return null;
@@ -143,6 +165,7 @@
 
   // ---------- class tabs ----------
 
+  // Draws the five class tabs and the selected class's full name.
   function renderTabs() {
     el.tabs.replaceChildren(
       ...CLASSES.map((c) =>
@@ -161,6 +184,8 @@
     el.className.textContent = `${current.code}: ${current.name}`;
   }
 
+  // Switches to a class and reloads its guide list. keepGuide leaves the open guide on screen,
+  // which is used when an upload finishes after the user moved to another class.
   function selectClass(code, keepGuide) {
     if (code === state.classCode && !keepGuide) return;
     state.classCode = code;
@@ -175,6 +200,8 @@
 
   // ---------- guide list ----------
 
+  // List: loads the guides for the selected class, newest first. If the user switches class
+  // before the response arrives, requestId no longer matches and the result is dropped.
   async function loadList() {
     const requestId = ++state.listRequest;
     const classCode = state.classCode;
@@ -215,6 +242,7 @@
     }
   }
 
+  // Highlights the open guide in the list.
   function markCurrentInList() {
     for (const button of el.list.querySelectorAll(".guide-item")) {
       button.setAttribute("aria-current", String(button.dataset.id === state.guideId));
@@ -223,6 +251,7 @@
 
   // ---------- guide view ----------
 
+  // Clears the guide view and removes the guide link from the address bar.
   function showEmpty() {
     state.guideId = null;
     el.guide.hidden = true;
@@ -231,6 +260,7 @@
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   }
 
+  // Shows placeholder bars while a guide loads.
   function showGuideLoading() {
     el.empty.hidden = true;
     el.guide.hidden = false;
@@ -244,6 +274,8 @@
     );
   }
 
+  // Opens a guide from the list or a link: sets the address bar to #class/id, then loads and
+  // renders it. requestId ignores the response if another guide was opened in the meantime.
   async function openGuide(id, classCode) {
     const requestId = ++state.guideRequest;
     state.guideId = id;
@@ -262,6 +294,7 @@
     }
   }
 
+  // A guide section heading, with an item count or an extra control on the right.
   function sectionHead(title, count, extra) {
     return h("div", { class: "section-head" }, [
       h("h3", { class: "section-title", text: title }),
@@ -269,6 +302,9 @@
     ]);
   }
 
+  // Lays out a guide: the meta row (class, AI-generated label, date, delete), title, source
+  // file, summary, key concepts, definitions, and practice questions whose answers stay
+  // hidden in <details> elements until clicked.
   function renderGuide(g) {
     el.empty.hidden = true;
     el.guide.hidden = false;
@@ -318,6 +354,7 @@
     });
 
     const revealAll = h("button", { class: "reveal-all", type: "button", text: "Show all answers" });
+    // Keeps the "Show all answers" button in step with the individual questions.
     function syncRevealAll() {
       const allOpen = questions.length > 0 && questions.every((d) => d.open);
       revealAll.textContent = allOpen ? "Hide all answers" : "Show all answers";
@@ -348,12 +385,14 @@
   function deleteControl(g) {
     const wrap = h("div", { class: "delete-wrap" });
 
+    // The resting state: a single "Delete guide" button.
     function showStart() {
       wrap.replaceChildren(
         h("button", { class: "delete-btn", type: "button", text: "Delete guide", onclick: showConfirm })
       );
     }
 
+    // The confirm step, with focus on Cancel so a stray Enter does not delete.
     function showConfirm() {
       const confirmBtn = h("button", { class: "delete-btn is-danger", type: "button", text: "Delete" });
       const cancelBtn = h("button", { class: "delete-btn", type: "button", text: "Cancel", onclick: showStart });
@@ -362,6 +401,8 @@
       cancelBtn.focus();
     }
 
+    // Delete: on 204 or 404, clears the view and reloads the list; any other status shows
+    // the error with a Dismiss button.
     async function runDelete(confirmBtn, cancelBtn) {
       confirmBtn.disabled = true;
       cancelBtn.disabled = true;
@@ -391,6 +432,8 @@
 
   // ---------- upload ----------
 
+  // Updates the three upload steps (Uploading, Generating guide, Ready): steps before the
+  // current one are done, and the current one is active, done or failed.
   function setStep(step, status) {
     for (const li of el.uploadStatus.querySelectorAll(".steps li")) {
       li.classList.remove("is-active", "is-done", "is-failed");
@@ -404,6 +447,7 @@
     });
   }
 
+  // Hides and clears the upload progress panel.
   function resetUploadStatus() {
     el.uploadStatus.hidden = true;
     el.uploadFile.textContent = "";
@@ -411,11 +455,16 @@
     setMessage("");
   }
 
+  // Sets the message under the upload steps, styled as an error when isError is true.
   function setMessage(text, isError) {
     el.uploadMessage.textContent = text || "";
     el.uploadMessage.classList.toggle("is-error", Boolean(isError));
   }
 
+  // Upload, then poll. Posts the PDF to Upload, which returns 202 and the blob name; the first
+  // 36 characters after the class are the future guide's id. Process runs separately, so the
+  // page then polls Get every 3 seconds until the guide exists, for up to 2 minutes. Only one
+  // upload runs at a time.
   async function uploadFile(file) {
     if (state.uploading) return;
     if (!configured) {
@@ -498,6 +547,7 @@
 
   // ---------- wiring ----------
 
+  // A PDF can be chosen with the file picker or dropped on the drop zone.
   el.fileInput.addEventListener("change", () => uploadFile(el.fileInput.files[0]));
 
   ["dragenter", "dragover"].forEach((type) =>
@@ -517,8 +567,11 @@
   window.addEventListener("dragover", (event) => event.preventDefault());
   window.addEventListener("drop", (event) => event.preventDefault());
 
+  // The refresh button reloads the guide list.
   el.refresh.addEventListener("click", loadList);
 
+  // Start-up: show the banner if config.js has no key, follow a #CLASS/id link if present,
+  // draw the tabs and load the list.
   function init() {
     if (!configured) el.banner.hidden = false;
 
